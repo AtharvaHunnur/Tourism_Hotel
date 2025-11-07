@@ -33,12 +33,14 @@ import {
   CheckCircle,
   FileUp,
   Loader2,
-  Mail,
-  MapPin,
-  Phone,
   User,
+  Image as ImageIcon,
   Video,
-  Disc,
+  Hotel,
+  Clapperboard,
+  CookingPot,
+  Utensils,
+  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -48,6 +50,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import Image from "next/image";
 
 const step1Schema = z.object({
   hotelName: z.string().min(3, "Hotel name must be at least 3 characters."),
@@ -65,15 +68,43 @@ const step2Schema = z.object({
   roomPhotos: z.any().refine((files) => files?.length > 0, "At least one room photo is required."),
   kitchenPhoto: z.any().refine((file) => file?.length == 1, "Kitchen photo is required."),
   diningPhoto: z.any().refine((file) => file?.length == 1, "Dining area photo is required."),
+  videoTour: z.any().optional(),
 });
 
 const formSchema = step1Schema.merge(step2Schema);
 
+type FormValues = z.infer<typeof formSchema>;
+
 const steps = [
   { id: 1, name: "Hotel Information", fields: Object.keys(step1Schema.shape) as (keyof z.infer<typeof step1Schema>)[] },
-  { id: 2, name: "Photo Uploads", fields: Object.keys(step2Schema.shape) as (keyof z.infer<typeof step2Schema>)[] },
+  { id: 2, name: "Property Media", fields: Object.keys(step2Schema.shape) as (keyof z.infer<typeof step2Schema>)[] },
   { id: 3, name: "Submission" },
 ];
+
+const FilePreview = ({ file }: { file: File }) => {
+    const [preview, setPreview] = useState<string | null>(null);
+    useEffect(() => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+            setPreview(reader.result as string);
+        };
+        reader.readAsDataURL(file);
+        return () => { setPreview(null); };
+    }, [file]);
+    
+    if (!preview) return <Skeleton className="w-24 h-24 rounded-md" />;
+
+    if (file.type.startsWith("image/")) {
+        return <Image src={preview} alt={file.name} width={96} height={96} className="w-24 h-24 object-cover rounded-md" />;
+    }
+    
+    return (
+        <div className="w-24 h-24 rounded-md bg-muted flex flex-col items-center justify-center text-center p-1">
+            <Clapperboard className="w-8 h-8 text-muted-foreground" />
+            <span className="text-xs text-muted-foreground mt-1 truncate">{file.name}</span>
+        </div>
+    );
+};
 
 export function RegistrationForm() {
   const [currentStep, setCurrentStep] = useState(1);
@@ -87,12 +118,14 @@ export function RegistrationForm() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
 
-  const form = useForm<z.infer<typeof formSchema>>({
+  const form = useForm<FormValues>({
     resolver: zodResolver(currentStep === 1 ? step1Schema : step2Schema),
     mode: "onChange",
   });
 
-  const { trigger, setValue } = form;
+  const { trigger, setValue, watch } = form;
+  
+  const watchedFiles = watch(["idProof", "frontView", "roomPhotos", "kitchenPhoto", "diningPhoto", "videoTour"]);
 
   useEffect(() => {
     let stream: MediaStream;
@@ -160,7 +193,7 @@ export function RegistrationForm() {
 };
 
   const nextStep = async () => {
-    const fields = steps[currentStep - 1].fields;
+    const fields = steps[currentStep - 1].fields as FieldPath<FormValues>[];
     const output = await trigger(fields, { shouldFocus: true });
 
     if (!output) return;
@@ -185,6 +218,39 @@ export function RegistrationForm() {
         setCurrentStep(3);
     }, 1500)
   };
+  
+  const MediaUploadField = ({ name, label, description, icon: Icon, multiple = false, accept="image/*" }: { name: keyof FormValues, label: string, description?: string, icon: React.ElementType, multiple?: boolean, accept?: string }) => {
+    const files = watch(name) as FileList | undefined;
+
+    return (
+      <FormField
+        control={form.control}
+        name={name}
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel className="flex items-center gap-2"><Icon className="w-5 h-5 text-primary" /> {label}</FormLabel>
+            <div className="flex items-center gap-4">
+              <FormControl>
+                <Input type="file" accept={accept} multiple={multiple} onChange={(e) => field.onChange(e.target.files)} className="flex-grow" />
+              </FormControl>
+            </div>
+            {description && <FormDescription>{description}</FormDescription>}
+            <FormMessage />
+            {files && files.length > 0 && (
+                <div className="flex gap-2 flex-wrap mt-2">
+                    {Array.from(files).map((file, index) => (
+                        <div key={index} className="relative">
+                           <FilePreview file={file} />
+                        </div>
+                    ))}
+                </div>
+            )}
+          </FormItem>
+        )}
+      />
+    );
+};
+
 
   return (
     <>
@@ -194,7 +260,10 @@ export function RegistrationForm() {
           <CardDescription>
             Follow the steps to register your property with LodgingLink.
           </CardDescription>
-          <Progress value={(currentStep / steps.length) * 100} className="mt-4" />
+          <div className="flex items-center gap-4 pt-4">
+            <span className="text-sm font-medium text-muted-foreground">Step {currentStep} of {steps.length - 1}: {steps[currentStep - 1].name}</span>
+            <Progress value={(currentStep / (steps.length -1) * 100)} className="flex-1" />
+          </div>
         </CardHeader>
         <CardContent>
           <Form {...form}>
@@ -218,7 +287,7 @@ export function RegistrationForm() {
                       <FormLabel>ID Proof</FormLabel>
                       <div className="flex items-center gap-4">
                         <FormControl className="flex-grow">
-                          <Input type="file" onChange={(e) => onChange(e.target.files)} {...rest} />
+                          <Input type="file" onChange={(e) => onChange(e.target.files)} {...rest} accept="image/*,.pdf" />
                         </FormControl>
                         <Button type="button" variant="outline" onClick={() => setIsCameraOpen(true)}>
                             <Camera className="mr-2 h-4 w-4" />
@@ -229,18 +298,23 @@ export function RegistrationForm() {
                         {value?.[0]?.name ? `Selected file: ${value[0].name}` : "Upload a valid government-issued ID (PDF, JPG, PNG)."}
                       </FormDescription>
                       <FormMessage />
+                       {value?.[0] && value[0].type.startsWith("image/") && (
+                            <div className="mt-2">
+                               <FilePreview file={value[0]} />
+                            </div>
+                        )}
                     </FormItem>
                    )} />
                 </div>
               )}
 
               {currentStep === 2 && (
-                <div className="space-y-6 animate-in fade-in-50">
-                  <h3 className="text-lg font-medium flex items-center gap-2"><Camera className="w-5 h-5 text-primary" /> Photo Uploads</h3>
-                   <FormField control={form.control} name="frontView" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Hotel Front View</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
-                   <FormField control={form.control} name="roomPhotos" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Room Photos</FormLabel><FormControl><Input type="file" accept="image/*" multiple onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormDescription>Upload one or more photos of your rooms.</FormDescription><FormMessage /></FormItem>} />
-                   <FormField control={form.control} name="kitchenPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Kitchen Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
-                   <FormField control={form.control} name="diningPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Dining Area Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
+                <div className="space-y-8 animate-in fade-in-50">
+                    <MediaUploadField name="frontView" label="Hotel Front View" icon={Hotel} />
+                    <MediaUploadField name="roomPhotos" label="Room Photos" description="Upload one or more photos of your rooms." icon={ImageIcon} multiple />
+                    <MediaUploadField name="kitchenPhoto" label="Kitchen Photo" icon={CookingPot} />
+                    <MediaUploadField name="diningPhoto" label="Dining Area Photo" icon={Utensils} />
+                    <MediaUploadField name="videoTour" label="Video Tour (Optional)" description="Upload a short video tour of your property (max 50MB)." icon={Clapperboard} accept="video/mp4,video/quicktime" />
                 </div>
               )}
 
@@ -289,6 +363,11 @@ export function RegistrationForm() {
                 </AlertDescription>
               </Alert>
             )}
+            {hasCameraPermission === undefined && (
+                <div className="w-full aspect-video flex items-center justify-center">
+                    <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+                </div>
+            )}
             {hasCameraPermission && !capturedImage && (
                  <video ref={videoRef} className="w-full aspect-video rounded-md" autoPlay muted />
             )}
@@ -313,5 +392,3 @@ export function RegistrationForm() {
     </>
   );
 }
-
-    
