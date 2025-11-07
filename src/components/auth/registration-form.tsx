@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
@@ -37,14 +37,26 @@ import {
   MapPin,
   Phone,
   User,
+  Video,
+  Disc,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 
 const step1Schema = z.object({
   hotelName: z.string().min(3, "Hotel name must be at least 3 characters."),
   location: z.string().min(2, "Location is required."),
   address: z.string().min(10, "Full address is required."),
   ownerName: z.string().min(2, "Owner name is required."),
-  ownerContact: z.string().refine((value) => /^\d{10}$/.test(value), "Must be a valid 10-digit phone number."),
+  ownerContact: z
+    .string()
+    .refine((value) => /^\d{10}$/.test(value), "Must be a valid 10-digit phone number."),
   idProof: z.any().refine((file) => file?.length == 1, "ID Proof is required."),
 });
 
@@ -69,12 +81,83 @@ export function RegistrationForm() {
   const { toast } = useToast();
   const router = useRouter();
 
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [hasCameraPermission, setHasCameraPermission] = useState<boolean | undefined>(undefined);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [capturedImage, setCapturedImage] = useState<string | null>(null);
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(currentStep === 1 ? step1Schema : step2Schema),
     mode: "onChange",
   });
 
-  const { trigger } = form;
+  const { trigger, setValue } = form;
+
+  useEffect(() => {
+    let stream: MediaStream;
+    const getCameraPermission = async () => {
+      if (!isCameraOpen) return;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        setHasCameraPermission(true);
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      } catch (error) {
+        console.error("Error accessing camera:", error);
+        setHasCameraPermission(false);
+        toast({
+          variant: "destructive",
+          title: "Camera Access Denied",
+          description: "Please enable camera permissions in your browser settings.",
+        });
+      }
+    };
+
+    getCameraPermission();
+
+    return () => {
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, [isCameraOpen, toast]);
+
+  const handleCapture = () => {
+    if (videoRef.current && canvasRef.current) {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/png");
+        setCapturedImage(dataUrl);
+      }
+    }
+  };
+  
+  const handleUsePhoto = () => {
+    if (capturedImage) {
+        fetch(capturedImage)
+            .then(res => res.blob())
+            .then(blob => {
+                const file = new File([blob], "id-proof.png", { type: "image/png" });
+                const dataTransfer = new DataTransfer();
+                dataTransfer.items.add(file);
+                setValue("idProof", dataTransfer.files, { shouldValidate: true });
+                setIsCameraOpen(false);
+                setCapturedImage(null);
+                toast({
+                    title: "ID Photo Captured",
+                    description: "The captured photo has been set as your ID proof.",
+                });
+            });
+    }
+};
 
   const nextStep = async () => {
     const fields = steps[currentStep - 1].fields;
@@ -97,7 +180,6 @@ export function RegistrationForm() {
     setIsLoading(true);
     console.log("Form submitted with values:", values);
     
-    // Mock submission
     setTimeout(() => {
         setIsLoading(false);
         setCurrentStep(3);
@@ -105,75 +187,131 @@ export function RegistrationForm() {
   };
 
   return (
-    <Card className="w-full max-w-3xl mx-auto">
-      <CardHeader>
-        <CardTitle className="text-2xl">Hotel Registration</CardTitle>
-        <CardDescription>
-          Follow the steps to register your property with LodgingLink.
-        </CardDescription>
-        <Progress value={(currentStep / steps.length) * 100} className="mt-4" />
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-            {currentStep === 1 && (
-              <div className="space-y-4 animate-in fade-in-50">
-                <h3 className="text-lg font-medium flex items-center gap-2"><Building2 className="w-5 h-5 text-primary" /> Hotel Details</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormField control={form.control} name="hotelName" render={({ field }) => <FormItem><FormLabel>Hotel Name</FormLabel><FormControl><Input placeholder="e.g., The Grand Hotel" {...field} /></FormControl><FormMessage /></FormItem>} />
-                  <FormField control={form.control} name="location" render={({ field }) => <FormItem><FormLabel>City/Location</FormLabel><FormControl><Input placeholder="e.g., New York" {...field} /></FormControl><FormMessage /></FormItem>} />
+    <>
+      <Card className="w-full max-w-3xl mx-auto">
+        <CardHeader>
+          <CardTitle className="text-2xl">Hotel Registration</CardTitle>
+          <CardDescription>
+            Follow the steps to register your property with LodgingLink.
+          </CardDescription>
+          <Progress value={(currentStep / steps.length) * 100} className="mt-4" />
+        </CardHeader>
+        <CardContent>
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+              {currentStep === 1 && (
+                <div className="space-y-4 animate-in fade-in-50">
+                  <h3 className="text-lg font-medium flex items-center gap-2"><Building2 className="w-5 h-5 text-primary" /> Hotel Details</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField control={form.control} name="hotelName" render={({ field }) => <FormItem><FormLabel>Hotel Name</FormLabel><FormControl><Input placeholder="e.g., The Grand Hotel" {...field} /></FormControl><FormMessage /></FormItem>} />
+                    <FormField control={form.control} name="location" render={({ field }) => <FormItem><FormLabel>City/Location</FormLabel><FormControl><Input placeholder="e.g., New York" {...field} /></FormControl><FormMessage /></FormItem>} />
+                  </div>
+                  <FormField control={form.control} name="address" render={({ field }) => <FormItem><FormLabel>Full Address</FormLabel><FormControl><Textarea placeholder="123 Main St, New York, NY 10001" {...field} /></FormControl><FormMessage /></FormItem>} />
+                  
+                  <h3 className="text-lg font-medium pt-4 flex items-center gap-2"><User className="w-5 h-5 text-primary" /> Owner Details</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField control={form.control} name="ownerName" render={({ field }) => <FormItem><FormLabel>Owner's Full Name</FormLabel><FormControl><Input placeholder="John Doe" {...field} /></FormControl><FormMessage /></FormItem>} />
+                    <FormField control={form.control} name="ownerContact" render={({ field }) => <FormItem><FormLabel>Owner's Contact</FormLabel><FormControl><Input type="tel" placeholder="1234567890" {...field} /></FormControl><FormMessage /></FormItem>} />
+                  </div>
+                   <FormField control={form.control} name="idProof" render={({ field: { onChange, value, ...rest }}) => (
+                    <FormItem>
+                      <FormLabel>ID Proof</FormLabel>
+                      <div className="flex items-center gap-4">
+                        <FormControl className="flex-grow">
+                          <Input type="file" onChange={(e) => onChange(e.target.files)} {...rest} />
+                        </FormControl>
+                        <Button type="button" variant="outline" onClick={() => setIsCameraOpen(true)}>
+                            <Camera className="mr-2 h-4 w-4" />
+                            Take Photo
+                        </Button>
+                      </div>
+                      <FormDescription>
+                        {value?.[0]?.name ? `Selected file: ${value[0].name}` : "Upload a valid government-issued ID (PDF, JPG, PNG)."}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                   )} />
                 </div>
-                <FormField control={form.control} name="address" render={({ field }) => <FormItem><FormLabel>Full Address</FormLabel><FormControl><Textarea placeholder="123 Main St, New York, NY 10001" {...field} /></FormControl><FormMessage /></FormItem>} />
-                
-                <h3 className="text-lg font-medium pt-4 flex items-center gap-2"><User className="w-5 h-5 text-primary" /> Owner Details</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormField control={form.control} name="ownerName" render={({ field }) => <FormItem><FormLabel>Owner's Full Name</FormLabel><FormControl><Input placeholder="John Doe" {...field} /></FormControl><FormMessage /></FormItem>} />
-                  <FormField control={form.control} name="ownerContact" render={({ field }) => <FormItem><FormLabel>Owner's Contact</FormLabel><FormControl><Input type="tel" placeholder="1234567890" {...field} /></FormControl><FormMessage /></FormItem>} />
+              )}
+
+              {currentStep === 2 && (
+                <div className="space-y-6 animate-in fade-in-50">
+                  <h3 className="text-lg font-medium flex items-center gap-2"><Camera className="w-5 h-5 text-primary" /> Photo Uploads</h3>
+                   <FormField control={form.control} name="frontView" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Hotel Front View</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
+                   <FormField control={form.control} name="roomPhotos" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Room Photos</FormLabel><FormControl><Input type="file" accept="image/*" multiple onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormDescription>Upload one or more photos of your rooms.</FormDescription><FormMessage /></FormItem>} />
+                   <FormField control={form.control} name="kitchenPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Kitchen Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
+                   <FormField control={form.control} name="diningPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Dining Area Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
                 </div>
-                 <FormField control={form.control} name="idProof" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>ID Proof</FormLabel><FormControl><Input type="file" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormDescription>Upload a valid government-issued ID (PDF, JPG, PNG).</FormDescription><FormMessage /></FormItem>} />
-              </div>
-            )}
+              )}
 
-            {currentStep === 2 && (
-              <div className="space-y-6 animate-in fade-in-50">
-                <h3 className="text-lg font-medium flex items-center gap-2"><Camera className="w-5 h-5 text-primary" /> Photo Uploads</h3>
-                 <FormField control={form.control} name="frontView" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Hotel Front View</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
-                 <FormField control={form.control} name="roomPhotos" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Room Photos</FormLabel><FormControl><Input type="file" accept="image/*" multiple onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormDescription>Upload one or more photos of your rooms.</FormDescription><FormMessage /></FormItem>} />
-                 <FormField control={form.control} name="kitchenPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Kitchen Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
-                 <FormField control={form.control} name="diningPhoto" render={({ field: { onChange, ...rest }}) => <FormItem><FormLabel>Dining Area Photo</FormLabel><FormControl><Input type="file" accept="image/*" onChange={(e) => onChange(e.target.files)} {...rest} /></FormControl><FormMessage /></FormItem>} />
-              </div>
-            )}
+              {currentStep === 3 && (
+                  <div className="flex flex-col items-center justify-center text-center p-8 animate-in fade-in-50">
+                      <CheckCircle className="w-16 h-16 text-green-500 mb-4" />
+                      <h2 className="text-2xl font-bold mb-2">Registration Submitted!</h2>
+                      <p className="text-muted-foreground max-w-md mx-auto">
+                          Thank you for registering your property. Our team will review your details and documents. You will receive your login credentials via email once the verification is complete.
+                      </p>
+                      <Button onClick={() => router.push('/login')} className="mt-8">
+                          Back to Login
+                      </Button>
+                  </div>
+              )}
 
-            {currentStep === 3 && (
-                <div className="flex flex-col items-center justify-center text-center p-8 animate-in fade-in-50">
-                    <CheckCircle className="w-16 h-16 text-green-500 mb-4" />
-                    <h2 className="text-2xl font-bold mb-2">Registration Submitted!</h2>
-                    <p className="text-muted-foreground max-w-md mx-auto">
-                        Thank you for registering your property. Our team will review your details and documents. You will receive your login credentials via email once the verification is complete.
-                    </p>
-                    <Button onClick={() => router.push('/login')} className="mt-8">
-                        Back to Login
-                    </Button>
-                </div>
-            )}
-
-          </form>
-        </Form>
-      </CardContent>
-      {currentStep < 3 && (
-        <CardFooter className="flex justify-between">
-          <Button variant="outline" onClick={prevStep} disabled={currentStep === 1}>
-            Back
-          </Button>
-          {currentStep === 1 && <Button onClick={nextStep}>Next</Button>}
-          {currentStep === 2 && (
-            <Button onClick={form.handleSubmit(onSubmit)} disabled={isLoading}>
-                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Submit for Verification
+            </form>
+          </Form>
+        </CardContent>
+        {currentStep < 3 && (
+          <CardFooter className="flex justify-between">
+            <Button variant="outline" onClick={prevStep} disabled={currentStep === 1}>
+              Back
             </Button>
-          )}
-        </CardFooter>
-      )}
-    </Card>
+            {currentStep === 1 && <Button onClick={nextStep}>Next</Button>}
+            {currentStep === 2 && (
+              <Button onClick={form.handleSubmit(onSubmit)} disabled={isLoading}>
+                  {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  Submit for Verification
+              </Button>
+            )}
+          </CardFooter>
+        )}
+      </Card>
+      <Dialog open={isCameraOpen} onOpenChange={setIsCameraOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Take ID Photo</DialogTitle>
+          </DialogHeader>
+          <div className="relative">
+            {hasCameraPermission === false && (
+              <Alert variant="destructive">
+                <AlertTitle>Camera Access Required</AlertTitle>
+                <AlertDescription>
+                  Please allow camera access in your browser to use this feature.
+                </AlertDescription>
+              </Alert>
+            )}
+            {hasCameraPermission && !capturedImage && (
+                 <video ref={videoRef} className="w-full aspect-video rounded-md" autoPlay muted />
+            )}
+             {capturedImage && <img src={capturedImage} alt="Captured ID" className="w-full aspect-video rounded-md" />}
+            <canvas ref={canvasRef} className="hidden" />
+          </div>
+          <DialogFooter>
+            {capturedImage ? (
+                <>
+                    <Button variant="outline" onClick={() => setCapturedImage(null)}>Retake</Button>
+                    <Button onClick={handleUsePhoto}>Use Photo</Button>
+                </>
+            ) : (
+                <Button onClick={handleCapture} disabled={!hasCameraPermission}>
+                    <Camera className="mr-2 h-4 w-4" />
+                    Capture
+                </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
+
+    
